@@ -1,0 +1,153 @@
+#!/usr/bin/env ruby
+# frozen_string_literal: true
+
+require 'optparse'
+require 'parallel'
+require_relative '../lib/monty_hall'
+
+options = {
+  scenarios: [:classic],
+  hosts: [:classic],
+  guests: [:always_switch],
+  iterations: 10_000,
+  scenario_options: {},
+  host_options: {},
+  guest_options: {},
+  workers: Parallel.processor_count
+}
+
+SUFFIXES = { 'k' => 1_000, 'm' => 1_000_000, 'b' => 1_000_000_000, 't' => 1_000_000_000_000 }.freeze
+
+def parse_comma_separated(value)
+  value.split(',').map { |v| v.strip.to_sym }
+end
+
+def parse_integer_with_suffix(value)
+  match = value.to_s.strip.downcase.match(/\A(\d+(?:\.\d+)?)\s*([kmbt])?\z/)
+  raise ArgumentError, "invalid integer format: #{value}" unless match
+
+  number = match[1].to_f
+  suffix = match[2]
+  suffix ? (number * SUFFIXES[suffix]).to_i : number.to_i
+end
+
+def build_option_parser(options) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
+  OptionParser.new do |opts| # rubocop:disable Metrics/BlockLength
+    opts.banner = 'Usage: monty_hall [options]'
+
+    opts.on('-s', '--scenario NAME', 'Scenario(s) to use (comma-separated: classic,n_doors,multi_car)') do |v|
+      options[:scenarios] = parse_comma_separated(v)
+    end
+
+    opts.on('-h', '--host NAME', 'Host strategy(s) (comma-separated: classic,random,malicious)') do |v|
+      options[:hosts] = parse_comma_separated(v)
+    end
+
+    opts.on('-g', '--guest NAME', 'Guest strategy(s) (comma-separated: always_switch,never_switch,random)') do |v|
+      options[:guests] = parse_comma_separated(v)
+    end
+
+    opts.on('-i', '--iterations N', 'Number of iterations (default: 10000, supports k/m/b/t suffixes)') do |v|
+      options[:iterations] = parse_integer_with_suffix(v)
+    end
+
+    opts.on('-d', '--doors N', Integer, 'Number of doors (for n_doors scenario)') do |v|
+      options[:scenario_options][:doors] = v
+    end
+
+    opts.on('-c', '--cars N', Integer, 'Number of cars (for n_doors or multi_car scenario)') do |v|
+      options[:scenario_options][:cars] = v
+    end
+
+    opts.on('--goats N', Integer, 'Number of goats (for multi_car scenario)') do |v|
+      options[:scenario_options][:goats] = v
+    end
+
+    opts.on('-w', '--workers N', Integer, 'Number of parallel workers (default: CPU count)') do |v|
+      options[:workers] = v
+    end
+
+    opts.on('-l', '--list', 'List available plugins') do
+      puts "Available Scenarios: #{MontyHall::Registry::ScenarioRegistry.list.join(', ')}"
+      puts "Available Hosts: #{MontyHall::Registry::HostRegistry.list.join(', ')}"
+      puts "Available Guests: #{MontyHall::Registry::GuestRegistry.list.join(', ')}"
+      exit
+    end
+
+    opts.on('--help', 'Show this help message') do
+      puts opts
+      exit
+    end
+  end
+end
+
+def build_table_rows(all_results)
+  all_results.map do |r|
+    [r.scenario_name, r.host_name, r.guest_name, r.wins.to_s, r.losses.to_s, "#{r.win_percentage}%"]
+  end
+end
+
+def calculate_column_widths(headers, rows)
+  headers.each_with_index.map do |header, i|
+    [header.length, rows.map { |row| row[i].length }.max || 0].max
+  end
+end
+
+def format_table_line(cells, widths, prefix, joiner, suffix)
+  formatted = cells.each_with_index.map { |c, i| c.ljust(widths[i]) }.join(joiner)
+  "#{prefix}#{formatted}#{suffix}"
+end
+
+def print_table(all_results, iterations) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
+  headers = %w[Scenario Host Guest Wins Losses Win%]
+  rows = build_table_rows(all_results)
+  col_widths = calculate_column_widths(headers, rows)
+
+  separator = "+-#{col_widths.map { |w| '-' * w }.join('-+-')}-+"
+
+  puts
+  puts "Monty Hall Simulation Results (#{iterations} iterations each)"
+  puts separator
+  puts format_table_line(headers, col_widths, '| ', ' | ', ' |')
+  puts separator
+  rows.each { |row| puts format_table_line(row, col_widths, '| ', ' | ', ' |') }
+  puts separator
+  puts
+end
+
+build_option_parser(options).parse!
+
+begin
+  combinations = []
+  options[:scenarios].each do |scenario_name|
+    options[:hosts].each do |host_name|
+      options[:guests].each do |guest_name|
+        combinations << { scenario_name: scenario_name, host_name: host_name, guest_name: guest_name }
+      end
+    end
+  end
+
+  puts "Running #{combinations.size} scenario(s) with #{options[:workers]} worker(s)..."
+
+  all_results = Parallel.map(combinations, in_processes: options[:workers], progress: 'Simulating') do |combo|
+    scenario = MontyHall::Registry::ScenarioRegistry.create(combo[:scenario_name], **options[:scenario_options])
+    host = MontyHall::Registry::HostRegistry.create(combo[:host_name], **options[:host_options])
+    guest = MontyHall::Registry::GuestRegistry.create(combo[:guest_name], **options[:guest_options])
+
+    simulator = MontyHall::Simulator.new(
+      scenario: scenario,
+      host: host,
+      guest: guest,
+      scenario_name: combo[:scenario_name].to_s,
+      host_name: combo[:host_name].to_s,
+      guest_name: combo[:guest_name].to_s
+    )
+
+    simulator.run(iterations: options[:iterations])
+  end
+
+  print_table(all_results, options[:iterations])
+rescue ArgumentError => e
+  puts "Error: #{e.message}"
+  exit 1
+end
