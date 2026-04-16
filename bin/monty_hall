@@ -115,6 +115,45 @@ def print_table(all_results, iterations) # rubocop:disable Metrics/AbcSize, Metr
   puts
 end
 
+def aggregate_results(results_group)
+  total_wins = results_group.sum(&:wins)
+  total_iterations = results_group.sum(&:iterations)
+  total_losses = total_iterations - total_wins
+  win_pct = total_iterations.zero? ? 0.0 : (total_wins.to_f / total_iterations * 100).round(2)
+  win_percentages = results_group.map(&:win_percentage)
+  {
+    wins: total_wins,
+    losses: total_losses,
+    iterations: total_iterations,
+    win_percentage: win_pct,
+    min_percentage: win_percentages.min,
+    max_percentage: win_percentages.max
+  }
+end
+
+def print_grouped_table(all_results, group_by, label) # rubocop:disable Metrics/AbcSize, Metrics/MethodLength
+  grouped = all_results.group_by { |r| r.send("#{group_by}_name") }
+  return if grouped.size <= 1
+
+  headers = [label, 'Wins', 'Losses', 'Win%', 'Min%', 'Max%']
+  rows = grouped.map do |name, results|
+    agg = aggregate_results(results)
+    [name.to_s, agg[:wins].to_s, agg[:losses].to_s, "#{agg[:win_percentage]}%",
+     "#{agg[:min_percentage]}%", "#{agg[:max_percentage]}%"]
+  end
+
+  col_widths = calculate_column_widths(headers, rows)
+  separator = "+-#{col_widths.map { |w| '-' * w }.join('-+-')}-+"
+
+  puts "Results by #{label}"
+  puts separator
+  puts format_table_line(headers, col_widths, '| ', ' | ', ' |')
+  puts separator
+  rows.each { |row| puts format_table_line(row, col_widths, '| ', ' | ', ' |') }
+  puts separator
+  puts
+end
+
 build_option_parser(options).parse!
 
 begin
@@ -147,6 +186,9 @@ begin
   end
 
   print_table(all_results, options[:iterations])
+  print_grouped_table(all_results, :scenario, 'Scenario')
+  print_grouped_table(all_results, :host, 'Host')
+  print_grouped_table(all_results, :guest, 'Guest')
 rescue ArgumentError => e
   puts "Error: #{e.message}"
   exit 1

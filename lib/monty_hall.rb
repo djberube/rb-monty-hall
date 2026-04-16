@@ -51,6 +51,8 @@ require_relative 'monty_hall/plugins/hosts/malicious'
 require_relative 'monty_hall/plugins/guests/always_switch'
 require_relative 'monty_hall/plugins/guests/never_switch'
 require_relative 'monty_hall/plugins/guests/random'
+require_relative 'monty_hall/plugins/guests/switch_on_goat'
+require_relative 'monty_hall/plugins/guests/switch_on_car'
 
 # Core
 require_relative 'monty_hall/results'
